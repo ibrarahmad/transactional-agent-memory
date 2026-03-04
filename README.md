@@ -145,17 +145,6 @@ INSERT INTO agent_arbitration_policy (policy_name, resolver_fn, description)
 VALUES ('domain-merge', 'my_custom_resolver', 'Domain-specific merge logic');
 ```
 
-## Citation
-
-```bibtex
-@article{ahmed2025transactional,
-  author  = {Ibrar Ahmed},
-  title   = {Transactional Agent Memory: A Database-Native Architecture for
-             Strict Consistency and Deterministic Conflict Resolution},
-  journal = {IEEE Access},
-  year    = {2025},
-  doi     = {10.1109/ACCESS.2025.DOI}
-}
 ```
 
 ## License
