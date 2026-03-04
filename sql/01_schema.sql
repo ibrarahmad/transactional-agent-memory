@@ -3,18 +3,17 @@
 -- Compatible with PostgreSQL 14+
 -- Vector extension required only for the embedding column and HNSW index.
 -- All other components work with stock PostgreSQL.
+-- Paper: "Transactional Agent Memory: A Database-Native Architecture for
+--         Strict Consistency and Deterministic Conflict Resolution"
+--         IEEE Access 2025, Ibrar Ahmed
+-- Code:  https://github.com/ibrarahmad/transactional-agent-memory
 -- =============================================================================
 
--- Optional: create a dedicated schema
--- CREATE SCHEMA IF NOT EXISTS agent_mem;
--- SET search_path = agent_mem, public;
-
 -- Requires community vector extension for the embedding column.
--- Comment out the embedding column if the extension is not available.
 -- CREATE EXTENSION IF NOT EXISTS vector;
 
 -- ---------------------------------------------------------------------------
--- Monotonic application sequence: provides logical clock for version ordering
+-- Monotonic application sequence: logical clock for version ordering
 -- ---------------------------------------------------------------------------
 CREATE SEQUENCE IF NOT EXISTS agent_memory_seq
     START WITH 1
@@ -28,19 +27,19 @@ CREATE TABLE IF NOT EXISTS agent_memory (
     id              BIGSERIAL        PRIMARY KEY,
     agent_id        TEXT             NOT NULL,
     key             TEXT             NOT NULL,
-    payload         JSONB,                          -- structured facts
-    payload_text    TEXT,                           -- free-form content (alt.)
-    embedding       vector(768),                    -- optional: requires extension
-    commit_seq_no   BIGINT           NOT NULL       -- application logical clock
+    payload         JSONB,
+    payload_text    TEXT,
+    -- embedding   vector(768),     -- Uncomment when vector extension is installed
+    commit_seq_no   BIGINT           NOT NULL
                         DEFAULT nextval('agent_memory_seq'),
-    wal_lsn         PG_LSN,                         -- WAL position at commit (set by trigger)
-    logical_ts      TIMESTAMPTZ      NOT NULL        -- transaction start time
+    wal_lsn         PG_LSN,          -- Actual WAL position; set by AFTER trigger
+    logical_ts      TIMESTAMPTZ      NOT NULL
                         DEFAULT transaction_timestamp(),
     updated_at      TIMESTAMPTZ      NOT NULL
-                        DEFAULT clock_timestamp()   -- wall-clock time of last write
+                        DEFAULT clock_timestamp()
 );
 
--- Unique constraint: one current value per (agent, key)
+-- One current value per (agent, key)
 ALTER TABLE agent_memory
     DROP CONSTRAINT IF EXISTS uq_agent_memory_agent_key;
 ALTER TABLE agent_memory
@@ -53,38 +52,32 @@ CREATE TABLE IF NOT EXISTS agent_memory_timeline (
     id              BIGSERIAL        PRIMARY KEY,
     memory_id       BIGINT           NOT NULL
                         REFERENCES agent_memory(id) ON DELETE CASCADE,
-    seq             BIGINT           NOT NULL,       -- commit_seq_no at this write
-    wal_lsn         PG_LSN,                         -- WAL position from trigger
-    logical_ts      TIMESTAMPTZ      NOT NULL,       -- transaction start timestamp
-    evidence_ids    BIGINT[]         NOT NULL        -- caller-supplied input IDs
-                        DEFAULT '{}',
-    digest          BYTEA            NOT NULL,       -- SHA-256 of committed payload
-    op              CHAR(1)          NOT NULL        -- 'I'nsert or 'U'pdate
-                        CHECK (op IN ('I','U'))
+    seq             BIGINT           NOT NULL,
+    wal_lsn         PG_LSN,
+    logical_ts      TIMESTAMPTZ      NOT NULL,
+    evidence_ids    BIGINT[]         NOT NULL DEFAULT '{}',
+    digest          BYTEA            NOT NULL,
+    op              CHAR(1)          NOT NULL CHECK (op IN ('I','U'))
 );
 
 -- ---------------------------------------------------------------------------
 -- Indexes
 -- ---------------------------------------------------------------------------
--- Point lookups by agent and key
 CREATE INDEX IF NOT EXISTS idx_am_agent_key
     ON agent_memory (agent_id, key);
 
--- Chronological scans and time-travel queries
 CREATE INDEX IF NOT EXISTS idx_am_seq
     ON agent_memory (commit_seq_no);
 
 CREATE INDEX IF NOT EXISTS idx_am_logical_ts
     ON agent_memory (logical_ts);
 
--- Timeline lookups
 CREATE INDEX IF NOT EXISTS idx_amt_memory_id_seq
     ON agent_memory_timeline (memory_id, seq DESC);
 
 CREATE INDEX IF NOT EXISTS idx_amt_logical_ts
     ON agent_memory_timeline (logical_ts);
 
--- Optional: GIN index on evidence_ids array for audit queries
 CREATE INDEX IF NOT EXISTS idx_amt_evidence_ids
     ON agent_memory_timeline USING GIN (evidence_ids);
 
@@ -92,8 +85,3 @@ CREATE INDEX IF NOT EXISTS idx_amt_evidence_ids
 -- CREATE INDEX IF NOT EXISTS idx_am_embedding_hnsw
 --     ON agent_memory USING hnsw (embedding vector_cosine_ops)
 --     WITH (m = 16, ef_construction = 64);
-
--- IVFFlat alternative for large corpora (>5M rows)
--- CREATE INDEX IF NOT EXISTS idx_am_embedding_ivf
---     ON agent_memory USING ivfflat (embedding vector_cosine_ops)
---     WITH (lists = 200);
